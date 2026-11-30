@@ -122,10 +122,10 @@ function Navbar() {
 
           {sessionChecked && isLoggedIn ? (
             <Link
-              to="/dashboard"
+              to="/signup"
               className="hidden rounded-full bg-[#202939] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[#3977B9] sm:inline-flex"
             >
-              Dashboard
+              Login
             </Link>
           ) : sessionChecked ? (
             <button
