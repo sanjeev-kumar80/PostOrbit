@@ -159,6 +159,10 @@ function DayDetail({ date, posts, onClose, onEdit }) {
                 {post.content}
               </p>
 
+              <p className="text-[11px] theme-muted mt-1">{post.bufferPostIds?.length || post.publishingType === "external" ? "External Social Media" : "Internal PostOrbit"}</p>
+
+              {post.media?.length > 0 && <div className="flex gap-2 mt-2 overflow-x-auto">{post.media.map((item, index) => item.type === "image" ? <img key={`${item.url}-${index}`} src={item.url} alt="Scheduled post media" className="h-16 w-16 rounded-lg object-cover" /> : <video key={`${item.url}-${index}`} src={item.url} controls className="h-16 w-20 rounded-lg object-cover" />)}</div>}
+
               <div className="flex gap-1 mt-2">
                 {(post.platforms || []).map((p) => (
                   <PlatformIcon key={p} platform={p} />

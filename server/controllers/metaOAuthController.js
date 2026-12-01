@@ -132,7 +132,7 @@ const metaCallback = async (req, res) => {
           isActive: true,
           connectedAt: new Date(),
         },
-        { upsert: true, new: true, runValidators: true }
+        { upsert: true, returnDocument: "after", runValidators: true }
       );
 
       savedAccounts.push("facebook");
@@ -158,7 +158,7 @@ const metaCallback = async (req, res) => {
             isActive: true,
             connectedAt: new Date(),
           },
-          { upsert: true, new: true, runValidators: true }
+          { upsert: true, returnDocument: "after", runValidators: true }
         );
 
         savedAccounts.push("instagram");

@@ -12,8 +12,10 @@ const CreatePost = () => {
   const [mediaUrl, setMediaUrl] = useState("");
   const [mediaType, setMediaType] = useState("image");
   const [action, setAction] = useState("draft");
+  const [publishingType, setPublishingType] = useState("internal");
   const [scheduledAt, setScheduledAt] = useState("");
   const [channelsLoading, setChannelsLoading] = useState(true);
+  const [channelError, setChannelError] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [apiErrors, setApiErrors] = useState([]);
@@ -26,7 +28,7 @@ const CreatePost = () => {
   useEffect(() => {
     getAvailableBufferChannels()
       .then(setChannels)
-      .catch((err) => setError(err.message))
+      .catch((err) => setChannelError(err.message))
       .finally(() => setChannelsLoading(false));
   }, []);
 
@@ -62,6 +64,8 @@ const CreatePost = () => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) return setError("Choose an image or video file.");
+    if (file.size > 100 * 1024 * 1024) return setError("Media files must be 100 MB or smaller.");
     try {
       setUploading(true); setError("");
       const result = await uploadPostMedia(file);
@@ -86,14 +90,15 @@ const CreatePost = () => {
     setError("");
     setApiErrors([]);
     if (!content.trim()) return setError("Write a caption before saving.");
-    if (action !== "draft" && selectedChannels.length === 0) return setError("Select at least one connected Buffer channel.");
+    if (publishingType === "external" && selectedChannels.length === 0) return setError("Select at least one Buffer channel for external publishing.");
     if (action === "schedule" && (!scheduledAt || new Date(scheduledAt) <= new Date())) return setError("Choose a future date and time.");
     try {
       setSaving(true);
       const result = await createPost({
         content: content.trim(),
-        channelIds: selectedChannels,
-        platforms: [...new Set(selected.map((channel) => channel.platform))],
+        publishingType,
+        channelIds: publishingType === "external" ? selectedChannels : [],
+        platforms: publishingType === "external" ? [...new Set(selected.map((channel) => channel.platform))] : [],
         media,
         action,
         scheduledAt: action === "schedule" ? new Date(scheduledAt).toISOString() : null,
@@ -117,7 +122,7 @@ const CreatePost = () => {
         <div className="flex flex-wrap items-end justify-between gap-4 mt-6 mb-8">
           <div>
             <h1 className="text-3xl font-bold theme-heading">Create Post</h1>
-            <p className="theme-muted mt-2">Create a draft, publish now, or schedule through Buffer.</p>
+            <p className="theme-muted mt-2">Save drafts, publish internally, or schedule with PostOrbit. External social publishing through Buffer is optional.</p>
           </div>
           <Link to="/my-posts" className="text-sm font-semibold theme-accent">My Posts</Link>
         </div>
@@ -136,14 +141,22 @@ const CreatePost = () => {
               <div className="flex flex-wrap gap-2"><button type="button" disabled={aiLoading} onClick={() => generateText(content ? "rewrite" : "caption")} className="rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50" style={{ borderColor: "var(--border)" }}>{aiLoading ? "Generating…" : content ? "Rewrite caption" : "Generate caption"}</button><button type="button" disabled={aiLoading} onClick={() => generateText("hashtags")} className="rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50" style={{ borderColor: "var(--border)" }}>Generate hashtags</button></div>
             </div>
 
-            <div>
+            <div className="rounded-xl border p-4" style={{ borderColor: "var(--border)" }}>
+              <p className="text-sm font-semibold mb-3">Publishing type</p>
+              <div className="grid sm:grid-cols-2 gap-2">
+                {[{ id: "internal", title: "Internal PostOrbit", description: "Save and mark posts published inside PostOrbit." }, { id: "external", title: "External Social Media", description: "Send posts to selected channels through Buffer." }].map((option) => <button key={option.id} type="button" onClick={() => setPublishingType(option.id)} className="rounded-xl border p-3 text-left" style={{ borderColor: publishingType === option.id ? "var(--accent)" : "var(--border)", background: publishingType === option.id ? "var(--surface-hover)" : "transparent" }}><span className="block text-sm font-semibold">{option.title}</span><span className="block text-xs theme-muted mt-1">{option.description}</span></button>)}
+              </div>
+              {publishingType === "internal" && <p className="text-xs theme-muted mt-3">Social account integration is optional and is only used for external publishing.</p>}
+            </div>
+
+            {publishingType === "external" && <div>
               <div className="flex items-center justify-between mb-3">
                 <label className="text-sm font-semibold">Select Buffer channels</label>
                 <span className="text-xs theme-muted">{selectedChannels.length} selected</span>
               </div>
               {channelsLoading ? <p className="text-sm theme-muted">Loading connected channels…</p> : channels.length === 0 ? (
                 <div className="rounded-xl border border-dashed p-4" style={{ borderColor: "var(--border)" }}>
-                  <p className="text-sm theme-muted">No Buffer channels found. Connect Buffer and add Instagram or Facebook channels first.</p>
+                  <p className="text-sm theme-muted">{channelError || "No Buffer channels found. External publishing is optional; connect Buffer only if you want to publish to social channels."}</p>
                   <Link to="/dashboard" className="inline-block mt-2 text-sm font-semibold theme-accent">Open account connections</Link>
                 </div>
               ) : <div className="grid sm:grid-cols-2 gap-2">
@@ -157,11 +170,11 @@ const CreatePost = () => {
                   </button>;
                 })}
               </div>}
-            </div>
+            </div>}
 
             <div>
               <label className="block text-sm font-semibold mb-2">Media</label>
-              <p className="text-xs theme-muted mb-2">Upload an image/video or add a publicly reachable URL. Buffer fetches it when publishing.</p>
+              <p className="text-xs theme-muted mb-2">Upload an image or video, or add a public URL. Files are stored in the configured media storage.</p>
               <label className="inline-flex cursor-pointer rounded-xl border px-4 py-2.5 text-sm font-semibold mb-2" style={{ borderColor: "var(--border)" }}>{uploading ? "Uploading…" : "Upload image or video"}<input type="file" accept="image/*,video/*" onChange={uploadFile} disabled={uploading} className="sr-only" /></label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input value={mediaUrl} onChange={(event) => setMediaUrl(event.target.value)} type="url" placeholder="https://example.com/photo.jpg" className="min-w-0 flex-1 rounded-xl border px-3 py-2.5 bg-transparent" style={{ borderColor: "var(--border)" }} />
@@ -181,7 +194,7 @@ const CreatePost = () => {
 
             {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
             {apiErrors.map((item, index) => <p key={`${item.channelName}-${index}`} role="alert" className="text-sm text-red-500">{item.channelName}: {item.message}</p>)}
-            <button type="submit" disabled={saving || channelsLoading} className="w-full rounded-xl py-3 text-white font-semibold disabled:opacity-50" style={{ background: "var(--accent-gradient)" }}>{saving ? "Sending to Buffer…" : action === "draft" ? "Save Draft" : action === "publish" ? "Publish Now" : "Schedule Post"}</button>
+            <button type="submit" disabled={saving || uploading} className="w-full rounded-xl py-3 text-white font-semibold disabled:opacity-50" style={{ background: "var(--accent-gradient)" }}>{saving ? publishingType === "external" ? "Sending to Buffer…" : "Saving in PostOrbit…" : action === "draft" ? "Save Draft" : action === "publish" ? publishingType === "internal" ? "Publish in PostOrbit" : "Publish Now via Buffer" : publishingType === "internal" ? "Schedule in PostOrbit" : "Schedule via Buffer"}</button>
           </div>
 
           <aside className="rounded-2xl border p-5 h-fit sticky top-5" style={{ background: "var(--bg-card)", borderColor: "var(--border)" }}>

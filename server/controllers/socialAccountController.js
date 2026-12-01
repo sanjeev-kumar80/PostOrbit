@@ -38,7 +38,7 @@ const disconnectSocialAccount = async (req, res) => {
       _id: id,
       user: req.user._id,
       isActive: true,
-    }, { $set: { isActive: false }, $unset: { accessTokenEncrypted: "", refreshTokenEncrypted: "" } }, { new: true, runValidators: false });
+    }, { $set: { isActive: false }, $unset: { accessTokenEncrypted: "", refreshTokenEncrypted: "" } }, { returnDocument: "after", runValidators: false });
 
     if (!account) {
       return res.status(404).json({

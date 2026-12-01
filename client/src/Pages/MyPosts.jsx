@@ -1,6 +1,6 @@
 
 import { useEffect, useState, useCallback } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { getMyPosts, deletePost, updatePost } from "../services/postService";
 import { getAvailableBufferChannels } from "../services/socialAccountService";
 
@@ -101,6 +101,7 @@ function toLocalDateTimeInput(value) {
 }
 
 function EditModal({ post, onClose, onSave }) {
+  const publishingType = post.bufferPostIds?.length ? "external" : (post.publishingType || "internal");
   const [content, setContent] = useState(post.content || "");
   const [channels, setChannels] = useState([]);
   const [channelIds, setChannelIds] = useState(post.channelIds || []);
@@ -117,14 +118,14 @@ function EditModal({ post, onClose, onSave }) {
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
 
-  useEffect(() => { getAvailableBufferChannels().then(setChannels).catch((error) => setErr(error.message)); }, []);
+  useEffect(() => { if (publishingType === "external") getAvailableBufferChannels().then(setChannels).catch((error) => setErr(error.message)); }, [publishingType]);
 
   const toggleChannel = (id) => setChannelIds((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]);
 
   const handleSave = async () => {
     setErr("");
     if (!content.trim()) { setErr("Content cannot be empty."); return; }
-    if (status === "scheduled" && channelIds.length === 0) { setErr("Select at least one Buffer channel."); return; }
+    if (publishingType === "external" && channelIds.length === 0) { setErr("Select at least one Buffer channel for external publishing."); return; }
     if (status === "scheduled" && (!scheduledAt || new Date(scheduledAt) <= new Date())) {
       setErr("Pick a future date/time for scheduling."); return;
     }
@@ -132,7 +133,8 @@ function EditModal({ post, onClose, onSave }) {
       setSaving(true);
       const updated = await updatePost(post._id, {
         content: content.trim(),
-        channelIds,
+        publishingType,
+        channelIds: publishingType === "external" ? channelIds : [],
         status,
         scheduledAt: status === "scheduled" ? new Date(scheduledAt).toISOString() : null,
       });
@@ -173,9 +175,9 @@ function EditModal({ post, onClose, onSave }) {
         </div>
 
         <div>
-          <label className="block text-sm font-semibold mb-2">Buffer channels</label>
-          {post.bufferPostIds?.length > 0 && <p className="text-xs theme-muted mb-2">Channels cannot be changed on a post already queued in Buffer.</p>}
-          {channels.length ? <div className="flex flex-wrap gap-2">{channels.map((channel) => <button key={channel.id} type="button" disabled={post.bufferPostIds?.length > 0} onClick={() => toggleChannel(channel.id)} className="px-3 py-1.5 rounded-full text-xs font-semibold border disabled:opacity-60" style={{ borderColor: channelIds.includes(channel.id) ? "var(--accent)" : "var(--border)", background: channelIds.includes(channel.id) ? "var(--surface-hover)" : "transparent", color: channelIds.includes(channel.id) ? "var(--accent)" : "var(--text-secondary)" }}>{channel.displayName || channel.name} · {channel.service}</button>)}</div> : <p className="text-xs theme-muted">No Buffer channels are connected. Drafts can still be saved.</p>}
+          <label className="block text-sm font-semibold mb-2">Publishing type</label>
+          <p className="text-sm theme-muted">{publishingType === "internal" ? "Internal PostOrbit" : "External Social Media via Buffer"}</p>
+          {publishingType === "external" && <><label className="block text-sm font-semibold mt-3 mb-2">Buffer channels</label>{post.bufferPostIds?.length > 0 && <p className="text-xs theme-muted mb-2">Channels cannot be changed on a post already queued in Buffer.</p>}{channels.length ? <div className="flex flex-wrap gap-2">{channels.map((channel) => <button key={channel.id} type="button" disabled={post.bufferPostIds?.length > 0} onClick={() => toggleChannel(channel.id)} className="px-3 py-1.5 rounded-full text-xs font-semibold border disabled:opacity-60" style={{ borderColor: channelIds.includes(channel.id) ? "var(--accent)" : "var(--border)", background: channelIds.includes(channel.id) ? "var(--surface-hover)" : "transparent", color: channelIds.includes(channel.id) ? "var(--accent)" : "var(--text-secondary)" }}>{channel.displayName || channel.name} · {channel.service}</button>)}</div> : <p className="text-xs theme-muted">No Buffer channels are connected.</p>}</>}
         </div>
 
         <div className="flex gap-3">
@@ -230,6 +232,11 @@ function EditModal({ post, onClose, onSave }) {
   );
 }
 
+function PostDetails({ post, onClose }) {
+  const publishingType = post.bufferPostIds?.length ? "External Social Media via Buffer" : post.publishingType === "external" ? "External Social Media via Buffer" : "Internal PostOrbit";
+  return <div className="fixed inset-0 z-[999] flex items-center justify-center p-4" style={{ background: "rgba(10,15,25,0.6)", backdropFilter: "blur(6px)" }} onClick={(event) => event.target === event.currentTarget && onClose()}><div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border p-6 space-y-4" style={{ background: "var(--bg-card)", borderColor: "var(--border)" }}><div className="flex items-center justify-between"><h2 className="text-xl font-bold theme-heading">Post details</h2><button onClick={onClose} className="theme-muted text-2xl">×</button></div><p className="text-sm whitespace-pre-wrap break-words theme-heading">{post.content}</p>{post.media?.map((item, index) => item.type === "image" ? <img key={`${item.url}-${index}`} src={item.url} alt="Post media" className="max-h-80 rounded-xl" /> : <video key={`${item.url}-${index}`} src={item.url} controls className="max-h-80 rounded-xl" />)}<dl className="grid grid-cols-2 gap-3 text-sm"><dt className="theme-muted">Status</dt><dd className="capitalize theme-heading">{post.status}</dd><dt className="theme-muted">Publishing type</dt><dd className="theme-heading">{publishingType}</dd><dt className="theme-muted">Created</dt><dd className="theme-heading">{new Date(post.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</dd>{post.scheduledAt && <><dt className="theme-muted">Scheduled</dt><dd className="theme-heading">{new Date(post.scheduledAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</dd></>}{post.publishedAt && <><dt className="theme-muted">Published</dt><dd className="theme-heading">{new Date(post.publishedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</dd></>}{post.failureReason && <><dt className="theme-muted">Error</dt><dd className="text-red-500">{post.failureReason}</dd></>}</dl><button onClick={onClose} className="w-full rounded-xl border py-2 text-sm" style={{ borderColor: "var(--border)" }}>Close</button></div></div>;
+}
+
 // ─── Delete Confirm Dialog ────────────────────────────────────────────────────
 function DeleteConfirm({ post, onConfirm, onCancel, deleting }) {
   return (
@@ -271,6 +278,8 @@ const FILTER_TABS = ["all", "draft", "scheduled", "published", "failed"];
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 function MyPosts() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -278,6 +287,7 @@ function MyPosts() {
   const [search, setSearch] = useState("");
   const [editingPost, setEditingPost] = useState(null);
   const [deletingPost, setDeletingPost] = useState(null);
+  const [detailsPost, setDetailsPost] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const { toasts, addToast, removeToast } = useToast();
 
@@ -295,6 +305,13 @@ function MyPosts() {
   };
 
   useEffect(() => { fetchPosts(); }, []);
+
+  useEffect(() => {
+    if (location.state?.notice) {
+      addToast(location.state.notice, "success");
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.pathname, location.state, navigate, addToast]);
 
   const handleDeleteConfirm = async () => {
     if (!deletingPost) return;
@@ -359,6 +376,7 @@ function MyPosts() {
           deleting={!!deletingId}
         />
       )}
+      {detailsPost && <PostDetails post={detailsPost} onClose={() => setDetailsPost(null)} />}
 
       <div className="max-w-6xl mx-auto">
         <Link to="/dashboard" className="theme-accent text-sm inline-flex items-center gap-1">
@@ -518,6 +536,7 @@ function MyPosts() {
                       {post.publishedAt && (
                         <span>Published: {formatDate(post.publishedAt)}</span>
                       )}
+                      <span>Type: {(post.bufferPostIds?.length || post.publishingType === "external") ? "External Social Media" : "Internal PostOrbit"}</span>
                       {post.bufferPostIds?.map((id) => <span key={id}>Buffer ID: {id}</span>)}
                     </div>
                     {post.platformResults?.some((item) => item.error) && <div className="mt-2 text-xs text-red-500 space-y-1">{post.platformResults.filter((item) => item.error).map((item) => <p key={item.channelId || item.platform}>{item.channelName || item.platform}: {item.error}</p>)}</div>}
@@ -528,16 +547,17 @@ function MyPosts() {
                     <StatusBadge status={post.status} />
 
                     <div className="flex gap-2">
-                      {post.status !== "published" && (
+                      {(post.status === "draft" || post.status === "scheduled") && (
                         <button
                           onClick={() => setEditingPost(post)}
                           className="px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all hover:opacity-80"
                           style={{ borderColor: "var(--border)", color: "var(--accent)" }}
                         >
-                          Edit
+                          {post.status === "scheduled" ? "Reschedule" : "Edit Draft"}
                         </button>
                       )}
-                      {post.status !== "published" && <button
+                      <button onClick={() => setDetailsPost(post)} className="px-3 py-1.5 rounded-lg text-xs font-semibold border" style={{ borderColor: "var(--border)", color: "var(--text-secondary)" }}>View Details</button>
+                      {(post.status !== "published" || (!post.bufferPostIds?.length && post.publishingType !== "external")) && <button
                         onClick={() => setDeletingPost(post)}
                         className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-red-500/40 text-red-500 transition-all hover:bg-red-500/10"
                       >Delete</button>}

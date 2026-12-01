@@ -15,8 +15,8 @@ const getDashboardOverview = async (req, res) => {
       Post.countDocuments({ user: userId, status: "failed" }),
       SocialAccount.countDocuments({ user: userId, isActive: true }),
       BufferConnection.findOne({ user: userId, isActive: true }).select("channels").lean(),
-      Post.find({ user: userId }).select("content media platforms platformResults status scheduledAt publishedAt createdAt updatedAt").sort({ updatedAt: -1 }).limit(8).lean(),
-      Post.find({ user: userId, status: "scheduled", scheduledAt: { $gte: now } }).select("content platforms scheduledAt").sort({ scheduledAt: 1 }).limit(5).lean(),
+      Post.find({ user: userId }).select("content media platforms platformResults status publishingType scheduledAt publishedAt createdAt updatedAt").sort({ updatedAt: -1 }).limit(8).lean(),
+      Post.find({ user: userId, status: "scheduled", scheduledAt: { $gte: now } }).select("content platforms publishingType scheduledAt").sort({ scheduledAt: 1 }).limit(5).lean(),
     ]);
 
     const connectedAccounts = socialAccounts + (bufferConnection?.channels || []).filter((channel) => !channel.isDisconnected && !channel.isLocked).length;

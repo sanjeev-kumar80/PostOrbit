@@ -12,9 +12,13 @@ const {
 } = require("../services/bufferService");
 
 const ALLOWED_PLATFORMS = ["instagram", "facebook", "linkedin"];
-const POST_FIELDS = "content media platforms platformResults status scheduledAt publishedAt channelIds bufferPostIds createdAt updatedAt";
+const POST_FIELDS = "content media platforms platformResults status publishingType scheduledAt publishedAt channelIds bufferPostIds createdAt updatedAt";
+const notifySafely = async (...notification) => {
+  try { await createNotification(...notification); }
+  catch (error) { console.error("Post notification could not be saved:", error.message); }
+};
 
-const validatePostFields = ({ content, media, channelIds, scheduledAt, action }) => {
+const validatePostFields = ({ content, media, channelIds, scheduledAt, action, publishingType = "internal" }) => {
   if (typeof content !== "string" || !content.trim()) return "Post content is required";
   if (content.length > 5000) return "Post content cannot exceed 5000 characters";
   if (!Array.isArray(media)) return "Media must be a list";
@@ -24,7 +28,7 @@ const validatePostFields = ({ content, media, channelIds, scheduledAt, action })
   if (!Array.isArray(channelIds) || new Set(channelIds).size !== channelIds.length || channelIds.some((id) => typeof id !== "string" || !id.trim())) {
     return "Select valid Buffer channels";
   }
-  if (["schedule", "publish"].includes(action) && channelIds.length === 0) return "Select at least one Buffer channel";
+  if (publishingType === "external" && ["schedule", "publish", "draft"].includes(action) && channelIds.length === 0) return "Select at least one Buffer channel for external publishing";
   if (action === "schedule" && (!scheduledAt || Number.isNaN(Date.parse(scheduledAt)) || new Date(scheduledAt) <= new Date())) {
     return "Choose a valid future date and time";
   }
@@ -56,7 +60,9 @@ const createPost = async (req, res) => {
     const media = req.body.media || [];
     const channelIds = req.body.channelIds || [];
     const scheduledAt = req.body.scheduledAt;
-    const validation = validatePostFields({ content, media, channelIds, scheduledAt, action });
+    if (req.body.publishingType && !["internal", "external"].includes(req.body.publishingType)) return res.status(400).json({ success: false, message: "Choose Internal PostOrbit or External Social Media publishing" });
+    const publishingType = req.body.publishingType || (channelIds.length ? "external" : "internal");
+    const validation = validatePostFields({ content, media, channelIds, scheduledAt, action, publishingType });
     if (validation) return res.status(400).json({ success: false, message: validation });
     if (!["draft", "schedule", "publish"].includes(action)) return res.status(400).json({ success: false, message: "Unsupported post action" });
 
@@ -64,6 +70,8 @@ const createPost = async (req, res) => {
     if (platformsFromRequest.some((platform) => !ALLOWED_PLATFORMS.includes(platform))) {
       return res.status(400).json({ success: false, message: "One or more platforms are invalid" });
     }
+
+    if (publishingType === "internal" && channelIds.length) return res.status(400).json({ success: false, message: "Internal PostOrbit posts cannot include external Buffer channels. Choose External Social Media to use Buffer." });
 
     let accessToken = null;
     let channels = [];
@@ -73,15 +81,17 @@ const createPost = async (req, res) => {
     }
 
     const platforms = [...new Set(channels.map((channel) => String(channel.service).toLowerCase()).filter((platform) => ALLOWED_PLATFORMS.includes(platform)))];
-    const initialStatus = action === "draft" ? "draft" : action === "schedule" ? "scheduled" : "publishing";
+    const initialStatus = action === "draft" ? "draft" : action === "schedule" ? "scheduled" : publishingType === "internal" ? "published" : "publishing";
     const post = await Post.create({
       user: req.user._id,
       content,
       media,
-      platforms: platforms.length ? platforms : platformsFromRequest,
+      platforms: publishingType === "external" ? (platforms.length ? platforms : platformsFromRequest) : [],
+      publishingType,
       channelIds,
       status: initialStatus,
       scheduledAt: action === "schedule" ? new Date(scheduledAt) : undefined,
+      publishedAt: action === "publish" && publishingType === "internal" ? new Date() : undefined,
       platformResults: channels.map((channel) => ({
         platform: String(channel.service).toLowerCase(),
         channelId: channel.id,
@@ -89,6 +99,12 @@ const createPost = async (req, res) => {
         status: "pending",
       })),
     });
+
+    if (publishingType === "internal") {
+      const noticeType = action === "publish" ? "published" : action === "schedule" ? "scheduled" : null;
+      if (noticeType) await notifySafely(req.user._id, noticeType, action === "publish" ? "Published in PostOrbit" : "Post scheduled", action === "publish" ? "This post is marked published inside PostOrbit. It was not sent to Instagram, Facebook, or another social network." : `Your post is scheduled for ${new Date(post.scheduledAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}. It will be marked published in PostOrbit only.`, post._id);
+      return res.status(201).json({ success: true, message: action === "publish" ? "Published in PostOrbit" : action === "schedule" ? "Scheduled in PostOrbit" : "Draft saved", data: post });
+    }
 
     if (!channels.length) return res.status(201).json({ success: true, message: "Draft saved", data: post });
 
@@ -128,8 +144,8 @@ const createPost = async (req, res) => {
     else post.status = "scheduled";
     await post.save();
 
-    if (post.status === "scheduled") await createNotification(req.user._id, "scheduled", "Post scheduled", `Your post is scheduled for ${new Date(post.scheduledAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}.`, post._id);
-    if (post.status === "failed") await createNotification(req.user._id, "failed", "Post failed", "Buffer could not accept this post for one or more channels.", post._id);
+    if (post.status === "scheduled") await notifySafely(req.user._id, "scheduled", "Post scheduled", `Your post is scheduled for ${new Date(post.scheduledAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}.`, post._id);
+    if (post.status === "failed") await notifySafely(req.user._id, "failed", "Post failed", "Buffer could not accept this post for one or more channels.", post._id);
 
     const failed = post.platformResults.filter((result) => result.status === "failed");
     return res.status(201).json({
@@ -154,7 +170,7 @@ const synchronizePost = async (post, accessToken) => {
       if (!remote) continue;
       const nextStatus = mapBufferStatus(remote.status);
       if (result.status !== nextStatus) { result.status = nextStatus; changed = true; }
-      if (remote.error && result.error !== remote.error) { result.error = remote.error; changed = true; }
+      if (remote.error?.message && result.error !== remote.error.message) { result.error = remote.error.message; changed = true; }
       if (remote.dueAt && String(result.scheduledAt) !== String(remote.dueAt)) { result.scheduledAt = new Date(remote.dueAt); changed = true; }
       if (remote.sentAt && String(result.publishedAt) !== String(remote.sentAt)) { result.publishedAt = new Date(remote.sentAt); changed = true; }
     } catch (error) {
@@ -173,8 +189,8 @@ const synchronizePost = async (post, accessToken) => {
   else if (states.some((status) => status === "scheduled")) post.status = "scheduled";
   else if (states.every((status) => status === "draft")) post.status = "draft";
   await post.save();
-  if (previousStatus !== post.status && post.status === "published") await createNotification(post.user, "published", "Post published", "Buffer reports that your post was published.", post._id);
-  if (previousStatus !== post.status && post.status === "failed") await createNotification(post.user, "failed", "Post failed", "Buffer reports a publishing error. Open My Posts for details.", post._id);
+  if (previousStatus !== post.status && post.status === "published") await notifySafely(post.user, "published", "Post published", "Buffer reports that your post was published.", post._id);
+  if (previousStatus !== post.status && post.status === "failed") await notifySafely(post.user, "failed", "Post failed", "Buffer reports a publishing error. Open My Posts for details.", post._id);
 };
 
 const getMyPosts = async (req, res) => {
@@ -210,16 +226,18 @@ const updatePost = async (req, res) => {
     const status = req.body.status === undefined ? post.status : req.body.status;
     const scheduledAt = req.body.scheduledAt === undefined ? post.scheduledAt : req.body.scheduledAt;
     const action = status === "scheduled" ? "schedule" : "draft";
-    const validation = validatePostFields({ content, media, channelIds, scheduledAt, action });
+    const publishingType = post.bufferPostIds?.length ? "external" : (post.publishingType || "internal");
+    const validation = validatePostFields({ content, media, channelIds, scheduledAt, action, publishingType });
     if (validation) return res.status(400).json({ success: false, message: validation });
     if (!["draft", "scheduled"].includes(status)) return res.status(400).json({ success: false, message: "Choose draft or scheduled status" });
 
     if (post.bufferPostIds.length && channelIds.slice().sort().join("|") !== post.channelIds.slice().sort().join("|")) {
       return res.status(400).json({ success: false, message: "Changing Buffer channels for an existing post is unsupported. Delete it and create a new post for the new channels." });
     }
-    const token = channelIds.length ? await getBufferAccessToken(req.user._id) : null;
-    const channels = channelIds.length ? await findOwnedChannels(req.user._id, channelIds, token) : [];
-    if (post.bufferPostIds.length) {
+    if (publishingType === "internal" && channelIds.length) return res.status(400).json({ success: false, message: "Internal posts do not use Buffer channels." });
+    const token = publishingType === "external" ? await getBufferAccessToken(req.user._id) : null;
+    const channels = publishingType === "external" ? await findOwnedChannels(req.user._id, channelIds, token) : [];
+    if (publishingType === "external" && post.bufferPostIds.length) {
       for (const result of post.platformResults) {
         if (!result.bufferPostId) continue;
         const bufferPost = await editBufferPost(token, {
@@ -232,7 +250,7 @@ const updatePost = async (req, res) => {
         result.error = null;
         result.scheduledAt = bufferPost.dueAt ? new Date(bufferPost.dueAt) : status === "scheduled" ? new Date(scheduledAt) : null;
       }
-    } else if (channels.length) {
+    } else if (publishingType === "external" && channels.length) {
       post.platformResults = channels.map((channel) => ({ platform: String(channel.service).toLowerCase(), channelId: channel.id, channelName: channel.displayName || channel.name, status: "pending" }));
       for (let index = 0; index < channels.length; index += 1) {
         const channel = channels[index];
@@ -247,12 +265,15 @@ const updatePost = async (req, res) => {
     post.content = content;
     post.media = media;
     post.channelIds = channelIds;
+    post.publishingType = publishingType;
     post.platforms = [...new Set(channels.map((channel) => String(channel.service).toLowerCase()))];
     post.status = status;
     post.scheduledAt = status === "scheduled" ? new Date(scheduledAt) : undefined;
+    if (publishingType === "internal" && status === "published") post.publishedAt = new Date();
     await post.save();
+    if (publishingType === "internal" && status === "published") await notifySafely(req.user._id, "published", "Published in PostOrbit", "This post is marked published in PostOrbit only; it was not sent to a social network.", post._id);
     if (post.status === "scheduled" && previousScheduledAt !== new Date(post.scheduledAt).getTime()) {
-      await createNotification(req.user._id, previousScheduledAt ? "rescheduled" : "scheduled", previousScheduledAt ? "Post rescheduled" : "Post scheduled", `Your post is scheduled for ${new Date(post.scheduledAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}.`, post._id);
+      await notifySafely(req.user._id, previousScheduledAt ? "rescheduled" : "scheduled", previousScheduledAt ? "Post rescheduled" : "Post scheduled", `Your post is scheduled for ${new Date(post.scheduledAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}.`, post._id);
     }
     return res.json({ success: true, message: "Post updated", data: post });
   } catch (error) {
@@ -266,10 +287,11 @@ const deletePost = async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid post ID" });
     const post = await Post.findOne({ _id: req.params.id, user: req.user._id });
     if (!post) return res.status(404).json({ success: false, message: "Post not found" });
-    if (post.status === "published" || post.platformResults.some((item) => item.status === "published")) {
+    const isExternalPost = post.bufferPostIds?.length > 0 || post.publishingType === "external";
+    if (isExternalPost && (post.status === "published" || post.platformResults.some((item) => item.status === "published"))) {
       return res.status(400).json({ success: false, message: "Published posts cannot be removed from the social network. Delete them there if needed." });
     }
-    if (post.bufferPostIds.length) {
+    if (isExternalPost && post.bufferPostIds.length) {
       const token = await getBufferAccessToken(req.user._id);
       for (const id of post.bufferPostIds) await deleteBufferPost(token, id);
     }

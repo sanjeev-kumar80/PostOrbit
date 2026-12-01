@@ -71,6 +71,15 @@ const postSchema = new mongoose.Schema(
       default: "draft",
     },
 
+    publishingType: {
+      type: String,
+      enum: ["internal", "external"],
+      default: "internal",
+      index: true,
+    },
+    processingAt: { type: Date, default: null },
+    failureReason: { type: String, default: null },
+
     channelIds: { type: [String], default: [] },
     bufferPostIds: { type: [String], default: [] },
 
@@ -79,5 +88,7 @@ const postSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+postSchema.index({ publishingType: 1, status: 1, scheduledAt: 1 });
 
 module.exports = mongoose.model("Post", postSchema);

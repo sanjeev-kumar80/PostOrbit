@@ -8,6 +8,7 @@ const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 
 const connectDB = require("./config/db");
+const { startInternalScheduler } = require("./services/internalScheduler");
 
 const authRoutes = require("./routes/authRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
@@ -40,7 +41,7 @@ app.use(
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Admin-Setup-Key"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Admin-Setup-Key", "X-File-Name", "X-File-Content-Type"],
   })
 );
 
@@ -68,6 +69,7 @@ app.get("/", (req, res) => {
 const startServer = async () => {
   try {
     await connectDB();
+    startInternalScheduler();
 
     const PORT = process.env.PORT || 5000;
 

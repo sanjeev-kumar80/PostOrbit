@@ -46,7 +46,7 @@ const updateUserStatus = async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid user ID" });
   if (typeof req.body.isActive !== "boolean") return res.status(400).json({ success: false, message: "isActive must be a boolean" });
   try {
-    const user = await User.findOneAndUpdate({ _id: req.params.id, role: "USER" }, { $set: { isActive: req.body.isActive } }, { new: true, runValidators: true }).select("name email role isActive createdAt");
+    const user = await User.findOneAndUpdate({ _id: req.params.id, role: "USER" }, { $set: { isActive: req.body.isActive } }, { returnDocument: "after", runValidators: true }).select("name email role isActive createdAt");
     if (!user) return res.status(404).json({ success: false, message: "User not found" });
     res.json({ success: true, data: user });
   } catch (error) {

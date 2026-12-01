@@ -54,7 +54,7 @@ const bufferCallback = async (req, res) => {
       accessTokenEncrypted: encryptToken(tokens.access_token), refreshTokenEncrypted: tokens.refresh_token ? encryptToken(tokens.refresh_token) : null,
       tokenExpiresAt: tokens.expires_in ? new Date(Date.now() + Number(tokens.expires_in) * 1000) : null,
       scopes: String(tokens.scope || "").split(" ").filter(Boolean), isActive: true, connectedAt: new Date(),
-    }, { upsert: true, new: true, runValidators: true });
+    }, { upsert: true, returnDocument: "after", runValidators: true });
     return res.redirect(`${clientUrl}/dashboard?bufferConnected=1`);
   } catch (err) {
     console.error("Buffer OAuth callback failed:", err.response?.status || err.message);
